@@ -41,6 +41,8 @@ input sent to one session's display stays in that display, isolated from the hos
 Programs with privileged or device-level access can act outside this boundary. TigerVNC also does not provide raw
 relative mouse capture for every game, so some games may still have inconsistent mouse behavior.
 
+Like in windows RDP, revolution macro won't work with the window minimalized.
+
 
 !                           
                              ReRDP is 100% free, open-source software. It may be used for any purpose, with the exception of commercial or unlawful use.
