@@ -144,6 +144,15 @@ Thank you to the authors and communities behind:
 
 Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP.
 
+## Known issues
+
+- Camera is buggy (Not possible to fix, macro works fine)
+- Minimalized app doesn't work
+- Only one roblox can run (Known, waiting for revolution support)
+  
+
+
+
 ## Development and tests
 
 Build a release archive and run the non-destructive test suite from the project directory:
