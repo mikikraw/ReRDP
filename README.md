@@ -129,7 +129,7 @@ startup. Session logs are stored under `/var/log/rerdp/<session-id>/session.log`
 - **No log file:** logging is off by default. Enable it, then stop and relaunch the session; the log is created on startup.
 - **Missing dependency:** rerun the installer and review its dependency report. Confirm the package install prompt only
   after reviewing the package manager command it shows.
-
+- Minimalizing / resize rdp window can broke the macro, please use hide gui button.
 ## License
 
 ReRDP is licensed under the **PolyForm Noncommercial License 1.0.0**. See [LICENSE](LICENSE) for the official license text.
