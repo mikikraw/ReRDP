@@ -164,6 +164,6 @@ python3 -m unittest discover -s tests
 The suite does not create system accounts or install packages. The integration, installer, and GUI smoke tests change
 system state and should only be run on a disposable machine after reviewing their safeguards in the test files.
 
-Thanks to Udon and Pringle for helping me with this project <3
+Thanks to Umut and Pringle for helping me with this project <3
 
-RDP is 100% free, open-source software. It may be used for any purpose, with the exception of commercial or unlawful use.
+ReRDP is 100% free, open-source software. It may be used for any purpose, with the exception of commercial or unlawful use.
