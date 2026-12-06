@@ -40,7 +40,7 @@ input sent to one session's display stays in that display, isolated from the hos
 Programs with privileged or device-level access can act outside this boundary. TigerVNC also does not provide raw
 relative mouse capture for every game, so some games may still have inconsistent mouse behavior.
 
-Like in windows RDP, revolution macro won't work with the window minimalized.
+
 
 
 !                           
@@ -55,6 +55,9 @@ Like in windows RDP, revolution macro won't work with the window minimalized.
 - Keep diagnostic logging off by default; enable it in Settings when troubleshooting.
 - Update from a local release archive while keeping session accounts, settings, and data.
 - Keep session connections local through Unix sockets; ReRDP does not change your login manager or normal GNOME session.
+- Hide sessions.
+- Discord webhook for hourly cpu/ram usage.
+- 
 
 ## Supported Linux distributions
 
@@ -164,6 +167,6 @@ python3 -m unittest discover -s tests
 The suite does not create system accounts or install packages. The integration, installer, and GUI smoke tests change
 system state and should only be run on a disposable machine after reviewing their safeguards in the test files.
 
-Thanks to Umut and Pringle for helping me with this project <3
+
 
 ReRDP is 100% free, open-source software. It may be used for any purpose, with the exception of commercial or unlawful use.
