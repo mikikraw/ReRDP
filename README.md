@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-Other-blue.svg)](./LICENSE.md)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#requirements)
 [![Status](https://img.shields.io/badge/status-Active-success.svg)](#Releases)
-[![Support Me](https://img.shields.io/badge/Patreon-s?style=flat)](https://www.patreon.com/cw/mikikraw)
+[![Support Me](https://img.shields.io/badge/Patreon-s?style=flat)(https://www.patreon.com/cw/mikikraw)]
 
 
 
