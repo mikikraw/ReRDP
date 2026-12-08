@@ -9,6 +9,8 @@
 [![License](https://img.shields.io/badge/license-Other-blue.svg)](./LICENSE.md)
 [![Platform](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#requirements)
 [![Status](https://img.shields.io/badge/status-Active-success.svg)](#Releases)
+[![Support Me](https://img.shields.io/badge/Patreon-s?style=flat&link=https%3A%2F%2Fwww.patreon.com%2Fmikikraw)]
+
 
 
 [Features](#features) · [Requirements](#requirements) · [Installation](#Download-and-install) · [Usage](#Using-ReRDP) · [Website](https://mikikraw.github.io/ReRDP-Site/) · [License and other](#License)
