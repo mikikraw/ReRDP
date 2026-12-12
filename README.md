@@ -151,8 +151,8 @@ Cordial and Revolution Macro are separate projects and are not bundled or redist
 
 ## Known issues
 
-- Camera is buggy (Not possible to fix, macro works fine)
-- Minimalized app doesn't work
+- Camera is buggy ( Fix comming soon)
+
 - Only one roblox can run (Known, waiting for revolution support)
   
 
