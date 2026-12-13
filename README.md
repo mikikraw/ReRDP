@@ -19,7 +19,7 @@
 
 
 
- ## Cordial is not yet supported by Revolution Macro, please wait for an update, at the moment, it is only possible to run one client using [Sober](https://github.com/vinegarhq/sober)
+ 
 
 
 
