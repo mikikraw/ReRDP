@@ -149,12 +149,7 @@ Thank you to the authors and communities behind:
 
 Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP.
 
-## Known issues
 
-- Camera is buggy ( Fix comming soon)
-
-- Only one roblox can run (Known, waiting for revolution support)
-  
 
 
 
