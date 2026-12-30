@@ -166,5 +166,5 @@ The suite does not create system accounts or install packages. The integration, 
 system state and should only be run on a disposable machine after reviewing their safeguards in the test files.
 
 
-
+ReRDP is fully opensource, to download it you just need to download a main release! Thats it!
 
