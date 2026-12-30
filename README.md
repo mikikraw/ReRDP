@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <strong>Version 0.4.0</strong> · Fedora recommended · MATE and Xfce · PolyForm Noncommercial License 1.0.0
+  <strong>Version 1.3.6+</strong> · Fedora recommended · MATE and Xfce · PolyForm Noncommercial License 1.0.0
 </p>
 
 
