@@ -13,7 +13,7 @@
 
 
 
-[Features](#features) · [Requirements](#requirements) · [Installation](#Download-and-install) · [Usage](#Using-ReRDP) · [Website](https://mikikraw.github.io/ReRDP-Site/) · [License and other](#License) · [Discord Server](https://discord.gg/b35Gf5U5Tu)
+[Features](#features) · [Requirements](#requirements) · [Installation](#Download-and-install) · [Usage](#Using-ReRDP) · [Website](https://mikikraw.github.io/ReRDP-Site/) · [Discord Server](https://discord.gg/b35Gf5U5Tu) · [License and other](#License)
 
 
 
