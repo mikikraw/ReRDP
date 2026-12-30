@@ -149,8 +149,8 @@ Thank you to the authors and communities behind:
 
 Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP.
 
-
-
+## Known isues
+Low FPS on older nvidia gpus - Fix doesn't exist likely
 
 
 ## Development and tests
