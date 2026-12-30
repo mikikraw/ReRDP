@@ -147,7 +147,7 @@ Thank you to the authors and communities behind:
 - [Revolution Macro](https://github.com/nosyliam/revolution-macro), which can also be configured as a session startup app.
   Revolution Macro's Linux build and support information are shared in the [Revolution Macro Discord](https://discord.gg/revolutionmacro).
 
-Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP.
+Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP, however ReRDP is partnered with Revolution Macro.
 
 ## Known isues
 Low FPS on older nvidia gpus - Fix doesn't exist likely
