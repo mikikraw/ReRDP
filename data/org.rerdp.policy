@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>ReRDP</vendor>
+
+  <!-- Starting and stopping sessions that already exist: no password for the active local user.
+       Change <allow_active> to auth_admin_keep if you want a prompt here too. -->
+  <action id="org.rerdp.session">
+    <description>Start, stop, configure and diagnose ReRDP sessions</description>
+    <message>Authentication is required to manage a ReRDP session</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/rerdp/rerdp-session</annotate>
+  </action>
+
+  <!-- Creating or deleting session accounts and updating ReRDP itself: administrator approval. -->
+  <action id="org.rerdp.admin">
+    <description>Manage ReRDP session accounts and updates</description>
+    <message>Authentication is required to create or delete a ReRDP session account, or to update ReRDP</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/rerdp/rerdp-admin</annotate>
+  </action>
+</policyconfig>

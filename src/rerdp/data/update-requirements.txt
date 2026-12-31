@@ -1,0 +1,13 @@
+# Dependencies an in-app update cannot install by itself.
+# The terminal installer (./install.sh) installs these from your distribution.
+# Format: lib:<shared library soname>   cmd:<program>
+lib:libXft.so.2
+lib:libXinerama.so.1
+lib:libXrandr.so.2
+lib:libfontconfig.so.1
+lib:libXRes.so.1
+cmd:flatpak
+cmd:flatpak-spawn
+cmd:xdotool
+cmd:xprop
+cmd:xdg-open

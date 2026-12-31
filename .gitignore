@@ -1,0 +1,8 @@
+__pycache__/
+*.py[co]
+.venv/
+dist/
+settings.json
+
+# Upload token for anonymous reports, added only for release builds
+src/rerdp/data/ingest-token

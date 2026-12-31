@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Downstream Cordial input-queue change, 2026-12-13.
+# Apply to upstream 521f327460e8edbd49de2cb755f2b0e58eede1e3.
+diff --git a/crates/cordial-runtime/src/android/window.rs b/crates/cordial-runtime/src/android/window.rs
+index 77cf97c..f07a861 100644
+--- a/crates/cordial-runtime/src/android/window.rs
++++ b/crates/cordial-runtime/src/android/window.rs
+@@ -202,9 +202,8 @@ pub struct HostWindow {
+     display: Display,
+     window: Window,
+     /// `XConnectionNumber(display)` — the socket Xlib reads the wire protocol
+-    /// from. Polling this with a zero timeout is what lets input delivery avoid
+-    /// ever calling into Xlib when there is nothing queued, which is what keeps
+-    /// it from blocking the render loop (see `pump_input_events`, below).
++    /// from. A readable socket is not required when xcb has already queued the
++    /// input; `pump_input_events` also checks XPending before returning.
+     conn_fd: c_int,
+     /// The two atoms a window manager's close request is spelled in, kept so
+     /// the event pump can recognise one without a round trip to the server.
+@@ -1877,7 +1876,9 @@ impl HostWindow {
+         // SAFETY: `pfd` is a live array of length 1; a 0ms timeout makes this a
+         // pure non-blocking check.
+         let ready = unsafe { poll(&mut pfd as *mut PollFd as *mut c_void, 1, 0) };
+-        if ready <= 0 {
++        // ReRDP change, 2026-12-13 (upstream issue #167): xcb can drain the
++        // socket without draining its event queue. XPending checks both.
++        if ready <= 0 && unsafe { (self.xlib.pending)(self.display) } <= 0 {
+             return;
+         }
+ 
+@@ -1886,9 +1887,8 @@ impl HostWindow {
+         // budget.
+         const MAX_EVENTS_PER_DRAIN: usize = 64;
+         for _ in 0..MAX_EVENTS_PER_DRAIN {
+-            // SAFETY: `self.display` is open; reached only after `poll` above
+-            // found the connection readable (or a previous iteration left
+-            // events already queued client-side).
++            // SAFETY: `self.display` is open; XPending checks client-side and
++            // socket queues without waiting for a future event.
+             if unsafe { (self.xlib.pending)(self.display) } <= 0 {
+                 break;
+             }
+diff --git a/packaging/io.github.luohoa97.Cordial.yml b/packaging/io.github.luohoa97.Cordial.yml
+index 1593a34..772fab0 100644
+--- a/packaging/io.github.luohoa97.Cordial.yml
++++ b/packaging/io.github.luohoa97.Cordial.yml
+@@ -63,6 +63,8 @@ build-options:
+     CC: clang
+     CXX: clang++
+     CARGO_HOME: /run/build/cordial/cargo
++    CARGO_BUILD_JOBS: '1'
++    CORDIAL_GIT_SHA: 521f32746-rerdp-x11-1
+ 
+ finish-args:
+   # GPU. Roblox's Android build needs GLES2 + EGL; Vulkan is dlopen'd and

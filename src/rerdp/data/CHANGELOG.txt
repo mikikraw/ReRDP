@@ -1,0 +1,137 @@
+ReRDP 1.3.8
+
+New features:
+Added an experimental "Cordial NVIDIA FPS boost" in Settings, Drivers & graphics. It is off by default and only for Cordial
+Added a notice about the new Discord server: https://discord.gg/sMASSyDzZJ
+
+Fixes:
+Fixed Cordial only opening once and then failing with an OSError when /home and /var are on the same partition
+Fixed deleting a session wiping the shared Cordial profile and its saved login
+Fixed Sober starting when Cordial is selected but the session has no Cordial profile
+Fixed MATE sessions stopping after 75 seconds when MATE was only partly installed. ReRDP now names the missing program and the installer offers to install it
+Fixed large log and contact uploads failing on slow connections and claiming there is no internet
+Fixed one rejected log blocking every later log upload
+Password prompt errors now say what went wrong instead of "cancelled or not authorised", and ReRDP starts a password prompt program when none is running
+Creating a session with a username whose old home folder still exists now shows a clear error
+Fixed one person being counted as several users after resetting their settings
+
+ReRDP 1.3.7
+
+Fixes:
+Fixed session creation not working sometimes (the New session dialog crashed when opened)
+Sessions can no longer mount, format or unlock host drives
+Cordial profile reopen and save errors now show a clear message instead of an internal OSError
+Contact and log upload errors now show the server's real reason instead of claiming there is no internet connection
+Diagnostics now warns when Cordial fell back to software rendering (low FPS)
+Mixed-GPU diagnostics text now explains lower FPS on NVIDIA and the Session graphics AMD/Intel workaround
+
+ReRDP 1.3.6
+
+New features:
+Uploaded logs now include CPU, GPU, VRAM, RAM, CPU temperature, per-session FPS and uptime
+Added an off-by-default option to press F1 in Revo after a session auto-restarts
+
+Fixes:
+Fixed New Cordial profile and Edit username dialogs opening behind the profile picker
+Fixed the GUI installer hanging when run as root and unable to reach the user's session bus
+The GUI installer now runs as the normal user and only elevates package and file operations
+Normal session starts no longer press F1 in Revo; it only happens after an auto-restart when enabled
+
+ReRDP 1.3.5
+
+New features:
+The normal installer now opens a graphical installer in desktop sessions for choosing desktops, TigerVNC build, and install, update, reinstall or uninstall
+Added Cinnamon and LXQt desktop support alongside MATE and Xfce
+Revolution Macro now starts automatically when Revo loads and after a session auto-restarts
+Added per-session GPU and VRAM monitoring, Cordial FPS on session cards, and a Show more details section
+
+Fixes:
+Fixed an Xvnc crash when a game uses NVIDIA and another GPU is present
+Fixed mixed-GPU sessions so Xvnc and the game use the same GPU
+Rebuilt camera Xvnc payloads with GBM and DRI3 hardware support
+Added session accounts to the video and render groups for GPU access
+Disabled idle screensaver and lock prompts for MATE, Xfce, Cinnamon, and LXQt sessions
+Other various fixes.
+
+ReRDP 1.3.3
+
+New features:
+Added Nobara and Fedora atomic distro support through rpm-ostree
+
+Fixes:
+Fixed Xvnc crash when a game uses NVIDIA and another GPU is present
+Session usernames stay lowercase while typing
+
+ReRDP 1.3.2
+
+New features:
+Persistent random log names for anonymous reports, shown in Settings
+Worker groups one user with multiple sessions as Session 1, Session 2 and lets you open logs per user
+Settings, Contact me form with bug reports, update ideas, safe attachments and optional logs
+Custom Cordial FPS limit from 1 to 1000 FPS per session, with a warning below 20 FPS
+Per-session 16:9 resolution setting to help Revo FPS consistency
+Name change codes managed from the admin dashboard with custom uses and expiry
+Show welcome screen toggle, close to tray, active session count and notification blocker
+Visible Check button on session cards and inside session settings
+
+Fixes:
+Automatic logs now save session and viewer logs while diagnostics are enabled
+Bug reports always include logs and error reports keep session context
+Fixed Games use reverting to Recommended
+Better log bundles with session info and less harmless noise
+Error details now remove emails, IPs, paths and tokens too
+Sober low FPS warning when a session uses software graphics
+Revolution Macro keeps working after Flatpak ID or version changes
+Fixed Xvnc crash when a game uses NVIDIA and another GPU is present
+Added Nobara and Fedora atomic distro support through rpm-ostree
+Session usernames stay lowercase while typing
+Fixed file permission bugs
+Other bug fixes and stability improvements
+Added support for the new Cordial update, and it should keep working automatically in future updates
+Fixed Revolution Macro not being detected inside sessions
+
+ReRDP 1.2
+
+New features:
+Automatic optional log sending
+Per-session Cordial FPS cap in per-session settings
+Cordial profile deletion in ReRDP
+Multi-session support bug fixes and improvements
+New GUI finished
+
+Fixes:
+Fixed Xvnc crash when a game uses NVIDIA and another GPU is present
+Added Nobara and Fedora atomic distro support through rpm-ostree
+Session usernames stay lowercase while typing
+Fixed file permission bugs
+Other bug fixes and stability improvements
+Added support for the new Cordial update, and it should keep working automatically in future updates
+Fixed Revolution Macro not being detected inside sessions
+
+ReRDP 1.1.1
+
+Cordial Update Support
+Works with Cordial 0.35.3 and keeps working after Cordial updates
+Fixed Revolution Macro not being detected inside sessions when installed as a user Flatpak
+Cordial titlebar and pointer preferences are applied before launch again
+Fixed session profile settings allowing a local root file overwrite through symlinks
+Session logs are saved by default and unsafe log output is removed
+Anonymous logs and error reports are sent to a Cloudflare Worker every 10 minutes
+First launch asks permission for anonymous diagnostics and it can be turned off in Settings
+Per-session Cordial FPS limit from 60 to 480 FPS
+Cordial profiles can be deleted from the profile list
+Diagnose now reads logs with a size limit
+Release archives no longer include Markdown files or Python bytecode
+Other bugfixes and stability improvements
+
+ReRDP 1.1
+
+Multi-session with Cordial and Revolution Macro
+Cordial profiles, sign-in and Roblox build support
+Running one instance with Sober is still supported in Settings, Roblox client
+New GTK4 and libadwaita interface with session cards, live previews, settings, help and a getting started guide
+Other small improvements and stability fixes
+
+ReRDP 1.0
+
+Public release of ReRDP with independent desktop sessions, live previews, session management, camera fix, optional Discord reports and more

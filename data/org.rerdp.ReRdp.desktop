@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=ReRDP
+Comment=Independent ReRDP desktop sessions in separate windows
+Exec=/usr/bin/rerdp
+Icon=org.rerdp.ReRdp
+Terminal=false
+Categories=System;Utility;GTK;
+StartupWMClass=org.rerdp.ReRdp
