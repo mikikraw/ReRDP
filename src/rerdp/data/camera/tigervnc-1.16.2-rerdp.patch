@@ -1,0 +1,1559 @@
+diff --git a/common/rfb/CConnection.cxx b/common/rfb/CConnection.cxx
+index b7e4939..ca3a1e3 100644
+--- a/common/rfb/CConnection.cxx
++++ b/common/rfb/CConnection.cxx
+@@ -888,6 +888,16 @@ void CConnection::refreshFramebuffer()
+     requestNewUpdate();
+ }
+ 
++void CConnection::requestEncodingRefresh()
++{
++  encodingChange = true;
++
++  // Without continuous updates we must wait for the update that is
++  // already in flight, just like with refreshFramebuffer()
++  if (continuousUpdates && state_ == RFBSTATE_NORMAL)
++    requestNewUpdate();
++}
++
+ void CConnection::setPreferredEncoding(int encoding)
+ {
+   if (preferredEncoding == encoding)
+@@ -1022,6 +1032,8 @@ void CConnection::updateEncodings()
+   encodings.push_back(pseudoEncodingContinuousUpdates);
+   encodings.push_back(pseudoEncodingFence);
+   encodings.push_back(pseudoEncodingQEMUKeyEvent);
++  if (supportsRelativePointer())
++    encodings.push_back(pseudoEncodingRelativeMotion);
+   encodings.push_back(pseudoEncodingExtendedMouseButtons);
+ 
+   if (Decoder::supported(preferredEncoding)) {
+@@ -1048,4 +1060,8 @@ void CConnection::updateEncodings()
+   }
+ 
+   writer()->writeSetEncodings(encodings);
++  // The server stops interpreting deltas at this message, not at the
++  // options callback. Never put absolute coordinates ahead of it.
++  if (server.relativePointer && !supportsRelativePointer())
++    setRelativePointer(false);
+ }
+diff --git a/common/rfb/CConnection.h b/common/rfb/CConnection.h
+index c6c12e1..d9cc23b 100644
+--- a/common/rfb/CConnection.h
++++ b/common/rfb/CConnection.h
+@@ -220,6 +220,9 @@ namespace rfb {
+     void endOfContinuousUpdates() override;
+ 
+     void supportsQEMUKeyEvent() override;
++    void setRelativePointer(bool relative) override { server.relativePointer = relative; }
++    void setRelativeMotion(bool relative) override { server.relativeMotion = relative; }
++    void setPointerGrabbed(bool grabbed) override { server.pointerGrabbed = grabbed; }
+ 
+     void supportsExtendedMouseButtons() override;
+ 
+@@ -302,6 +305,15 @@ namespace rfb {
+     bool supportsDesktopResize;
+     bool supportsLEDState;
+ 
++    // Whether this client can send relative pointer events. Only the
++    // viewer enables this, and only when the user has opted in.
++    virtual bool supportsRelativePointer() { return false; }
++
++    // Request that the encoding list is sent again. With continuous
++    // updates this can be done immediately, otherwise an update is
++    // already in flight and the new list is sent with the next request.
++    void requestEncodingRefresh();
++
+   private:
+     bool processVersionMsg();
+     bool processSecurityTypesMsg();
+diff --git a/common/rfb/CMsgHandler.h b/common/rfb/CMsgHandler.h
+index d267ae4..ab5d8e1 100644
+--- a/common/rfb/CMsgHandler.h
++++ b/common/rfb/CMsgHandler.h
+@@ -56,6 +56,9 @@ namespace rfb {
+                        const uint8_t data[]) = 0;
+     virtual void endOfContinuousUpdates() = 0;
+     virtual void supportsQEMUKeyEvent() = 0;
++    virtual void setRelativePointer(bool) {}
++    virtual void setRelativeMotion(bool) {}
++    virtual void setPointerGrabbed(bool) {}
+     virtual void supportsExtendedMouseButtons() = 0;
+     virtual void serverInit(int width, int height,
+                             const PixelFormat& pf,
+diff --git a/common/rfb/CMsgReader.cxx b/common/rfb/CMsgReader.cxx
+index a5e28ea..30e0945 100644
+--- a/common/rfb/CMsgReader.cxx
++++ b/common/rfb/CMsgReader.cxx
+@@ -209,6 +209,25 @@ bool CMsgReader::readMsg()
+       handler->supportsQEMUKeyEvent();
+       ret = true;
+       break;
++    case pseudoEncodingQEMUPointerMotion:
++      if (dataRect.tl.x == 2) {
++        handler->setRelativeMotion(true);
++        ret = true;
++        break;
++      }
++      if (dataRect.tl.x != 0 && dataRect.tl.x != 1)
++        throw protocol_error("Invalid QEMU pointer motion mode");
++      handler->setRelativePointer(dataRect.tl.x == 0);
++      ret = true;
++      break;
++    case pseudoEncodingRelativeMotion:
++      if (dataRect.tl.x != 2 || dataRect.tl.y > 1 ||
++          dataRect.width() != 0 || dataRect.height() != 0)
++        throw protocol_error("Invalid relative motion mode");
++      handler->setRelativeMotion(true);
++      handler->setPointerGrabbed(dataRect.tl.y != 0);
++      ret = true;
++      break;
+     case pseudoEncodingExtendedMouseButtons:
+       handler->supportsExtendedMouseButtons();
+       ret = true;
+diff --git a/common/rfb/CMsgWriter.cxx b/common/rfb/CMsgWriter.cxx
+index c592a25..7e70c9c 100644
+--- a/common/rfb/CMsgWriter.cxx
++++ b/common/rfb/CMsgWriter.cxx
+@@ -222,6 +222,78 @@ void CMsgWriter::writePointerEvent(const core::Point& pos,
+ }
+ 
+ 
++void CMsgWriter::writeRelativePointer(const core::Point& delta,
++                                      uint16_t buttonMask)
++{
++  core::Point p;
++  bool extendedMouseButtons;
++
++  /* The QEMU PointerMotion extension biases relative coordinates by
++   * 0x7fff, so keep the deltas inside what a single coordinate can
++   * represent. */
++  p.x = delta.x;
++  p.y = delta.y;
++  if (p.x < -0x7fff) p.x = -0x7fff;
++  if (p.y < -0x7fff) p.y = -0x7fff;
++  if (p.x > 0x7fff) p.x = 0x7fff;
++  if (p.y > 0x7fff) p.y = 0x7fff;
++  p.x += 0x7fff;
++  p.y += 0x7fff;
++
++  /* The highest bit in buttonMask is never sent to the server */
++  assert(!(buttonMask & 0x8000));
++
++  /* Only send extended pointerEvent message when needed */
++  extendedMouseButtons = buttonMask & 0x7f80;
++
++  startMsg(msgTypePointerEvent);
++  if (server->supportsExtendedMouseButtons && extendedMouseButtons) {
++    int higherBits;
++    int lowerBits;
++
++    higherBits = (buttonMask  >> 7) & 0xff;
++    assert(!(higherBits & 0xfc)); /* Bits 2-7 are reserved */
++
++    lowerBits = buttonMask & 0x7f;
++    lowerBits |= 0x80; /* Set marker bit to 1 */
++
++    os->writeU8(lowerBits);
++    os->writeU16(p.x);
++    os->writeU16(p.y);
++    os->writeU8(higherBits);
++  } else {
++    /* Marker bit must be set to 0, otherwise the server might confuse
++     * the marker bit with the highest bit in a normal PointerEvent
++     * message.
++    */
++    buttonMask &= 0x7f;
++    os->writeU8(buttonMask);
++    os->writeU16(p.x);
++    os->writeU16(p.y);
++  }
++  endMsg();
++}
++
++
++void CMsgWriter::writeRelativeMotion(const core::Point& delta)
++{
++  startMsg(msgTypeRelativeMotion);
++  os->writeS16(delta.x);
++  os->writeS16(delta.y);
++  endMsg();
++}
++
++
++void CMsgWriter::writeCameraMotion(const core::Point& delta, bool active)
++{
++  startMsg(msgTypeCameraMotion);
++  os->writeS16(delta.x);
++  os->writeS16(delta.y);
++  os->writeU8(active ? 1 : 0);
++  endMsg();
++}
++
++
+ void CMsgWriter::writeClientCutText(const char* str)
+ {
+   if (strchr(str, '\r') != nullptr)
+diff --git a/common/rfb/CMsgWriter.h b/common/rfb/CMsgWriter.h
+index d0378e6..f2c38ad 100644
+--- a/common/rfb/CMsgWriter.h
++++ b/common/rfb/CMsgWriter.h
+@@ -59,6 +59,9 @@ namespace rfb {
+ 
+     void writeKeyEvent(uint32_t keysym, uint32_t keycode, bool down);
+     void writePointerEvent(const core::Point& pos, uint16_t buttonMask);
++    void writeRelativePointer(const core::Point& delta, uint16_t buttonMask);
++    void writeRelativeMotion(const core::Point& delta);
++    void writeCameraMotion(const core::Point& delta, bool active);
+ 
+     void writeClientCutText(const char* str);
+ 
+diff --git a/common/rfb/ClientParams.h b/common/rfb/ClientParams.h
+index 0910181..b28e5df 100644
+--- a/common/rfb/ClientParams.h
++++ b/common/rfb/ClientParams.h
+@@ -46,6 +46,8 @@ namespace rfb {
+ 
+   class ClientParams {
+   public:
++    bool relativePointer = false;
++    bool relativeMotion = false;
+     ClientParams();
+     ~ClientParams();
+ 
+diff --git a/common/rfb/SConnection.cxx b/common/rfb/SConnection.cxx
+index 32e7020..3e8def4 100644
+--- a/common/rfb/SConnection.cxx
++++ b/common/rfb/SConnection.cxx
+@@ -379,6 +379,14 @@ void SConnection::setEncodings(int nEncodings, const int32_t* encodings)
+   firstExtMouseButtonsEvent = !client.supportsEncoding(pseudoEncodingExtendedMouseButtons);
+ 
+   client.setEncodings(nEncodings, encodings);
++  client.relativePointer = supportsRelativePointer() &&
++    client.supportsEncoding(pseudoEncodingQEMUPointerMotion);
++  if (client.supportsEncoding(pseudoEncodingQEMUPointerMotion))
++    writer()->writeRelativePointer(client.relativePointer);
++  client.relativeMotion = supportsRelativePointer() &&
++    client.supportsEncoding(pseudoEncodingRelativeMotion);
++  if (client.relativeMotion)
++    writer()->writeRelativeMotionSupport();
+ 
+   supportsLocalCursor();
+ 
+@@ -407,7 +415,6 @@ void SConnection::setEncodings(int nEncodings, const int32_t* encodings)
+ void SConnection::clientCutText(const char* str)
+ {
+   hasLocalClipboard = false;
+-
+   clientClipboard = str;
+   hasRemoteClipboard = true;
+ 
+diff --git a/common/rfb/SConnection.h b/common/rfb/SConnection.h
+index 091f7ca..3d5fe17 100644
+--- a/common/rfb/SConnection.h
++++ b/common/rfb/SConnection.h
+@@ -206,11 +206,11 @@ namespace rfb {
+     // desktop is ready, the derived class must call on to
+     // SConnection::desktopReady().
+     virtual void clientReady(bool shared);
++    virtual bool supportsRelativePointer() { return false; }
+ 
+     // setPixelFormat() is called when a SetPixelFormat message is received.
+     // The derived class must call on to SConnection::setPixelFormat().
+     void setPixelFormat(const PixelFormat& pf) override;
+-
+     // framebufferUpdateRequest() is called when a FramebufferUpdateRequest
+     // message is received.  The derived class must call on to
+     // SConnection::framebufferUpdateRequest().
+diff --git a/common/rfb/SDesktop.h b/common/rfb/SDesktop.h
+index 50c92c0..58ff665 100644
+--- a/common/rfb/SDesktop.h
++++ b/common/rfb/SDesktop.h
+@@ -108,6 +108,10 @@ namespace rfb {
+     // the pointer moved, or a button was pressed or released.
+     virtual void pointerEvent(const core::Point& /*pos*/,
+                               uint16_t /*buttonMask*/) {};
++    virtual void relativeMotion(const core::Point& /*delta*/) {}
++    virtual void cameraMotion(const core::Point&, bool) {};
++    virtual bool supportsRelativePointer() { return false; }
++    virtual void relativePointerEvent(const core::Point&, uint16_t) {}
+ 
+     // handleClipboardRequest() is called whenever a client requests
+     // the server to send over its clipboard data. It will only be
+diff --git a/common/rfb/SMsgHandler.h b/common/rfb/SMsgHandler.h
+index d14a21c..373e813 100644
+--- a/common/rfb/SMsgHandler.h
++++ b/common/rfb/SMsgHandler.h
+@@ -55,6 +55,8 @@ namespace rfb {
+                           bool down) = 0;
+     virtual void pointerEvent(const core::Point& pos,
+                               uint16_t buttonMask) = 0;
++    virtual void relativeMotion(const core::Point&) {}
++    virtual void cameraMotion(const core::Point&, bool) {}
+ 
+     virtual void clientCutText(const char* str) = 0;
+ 
+diff --git a/common/rfb/SMsgReader.cxx b/common/rfb/SMsgReader.cxx
+index 9054bcc..acf3f44 100644
+--- a/common/rfb/SMsgReader.cxx
++++ b/common/rfb/SMsgReader.cxx
+@@ -105,6 +105,12 @@ bool SMsgReader::readMsg()
+   case msgTypePointerEvent:
+     ret = readPointerEvent();
+     break;
++  case msgTypeRelativeMotion:
++    ret = readRelativeMotion();
++    break;
++  case msgTypeCameraMotion:
++    ret = readCameraMotion();
++    break;
+   case msgTypeClientCutText:
+     ret = readClientCutText();
+     break;
+@@ -309,6 +315,44 @@ bool SMsgReader::readPointerEvent()
+ }
+ 
+ 
++bool SMsgReader::readRelativeMotion()
++{
++  int16_t dx;
++  int16_t dy;
++
++  if (!is->hasData(2 + 2))
++    return false;
++
++  dx = is->readS16();
++  dy = is->readS16();
++
++  if (handler->client.relativeMotion)
++    handler->relativeMotion({dx, dy});
++
++  return true;
++}
++
++
++bool SMsgReader::readCameraMotion()
++{
++  int16_t dx;
++  int16_t dy;
++  uint8_t active;
++
++  if (!is->hasData(2 + 2 + 1))
++    return false;
++
++  dx = is->readS16();
++  dy = is->readS16();
++  active = is->readU8();
++
++  if (handler->client.relativeMotion)
++    handler->cameraMotion({dx, dy}, active != 0);
++
++  return true;
++}
++
++
+ bool SMsgReader::readClientCutText()
+ {
+   if (!is->hasData(3 + 4))
+diff --git a/common/rfb/SMsgReader.h b/common/rfb/SMsgReader.h
+index f99b662..3be6cc2 100644
+--- a/common/rfb/SMsgReader.h
++++ b/common/rfb/SMsgReader.h
+@@ -53,6 +53,8 @@ namespace rfb {
+ 
+     bool readKeyEvent();
+     bool readPointerEvent();
++    bool readRelativeMotion();
++    bool readCameraMotion();
+     bool readClientCutText();
+     bool readExtendedClipboard(int32_t len);
+ 
+diff --git a/common/rfb/SMsgWriter.cxx b/common/rfb/SMsgWriter.cxx
+index d52df51..c495fbb 100644
+--- a/common/rfb/SMsgWriter.cxx
++++ b/common/rfb/SMsgWriter.cxx
+@@ -306,6 +306,24 @@ void SMsgWriter::writeQEMUKeyEvent()
+   needQEMUKeyEvent = true;
+ }
+ 
++void SMsgWriter::writeRelativePointer(bool relative)
++{
++  if (!client->supportsEncoding(pseudoEncodingQEMUPointerMotion))
++    throw std::logic_error("Client does not support QEMU pointer motion");
++  relativePointer = relative;
++  relativeMotion = false;
++  needRelativePointer = true;
++}
++
++void SMsgWriter::writeRelativeMotionSupport(bool grabbed)
++{
++  if (!client->supportsEncoding(pseudoEncodingRelativeMotion))
++    throw std::logic_error("Client does not support relative motion");
++  relativeMotion = true;
++  pointerGrabbed = grabbed;
++  needRelativePointer = true;
++}
++
+ void SMsgWriter::writeExtendedMouseButtonsSupport()
+ {
+   if (!client->supportsEncoding(pseudoEncodingExtendedMouseButtons))
+@@ -316,6 +334,8 @@ void SMsgWriter::writeExtendedMouseButtonsSupport()
+ 
+ bool SMsgWriter::needFakeUpdate()
+ {
++  if (needRelativePointer)
++    return true;
+   if (needSetDesktopName)
+     return true;
+   if (needCursor)
+@@ -366,6 +386,8 @@ void SMsgWriter::writeFramebufferUpdateStart(int nRects)
+   os->pad(1);
+ 
+   if (nRects != 0xFFFF) {
++    if (needRelativePointer)
++      nRects++;
+     if (needSetDesktopName)
+       nRects++;
+     if (needCursor)
+@@ -513,6 +535,16 @@ void SMsgWriter::writePseudoRects()
+     needLEDState = false;
+   }
+ 
++  if (needRelativePointer) {
++    os->writeU16(relativeMotion ? 2 : (relativePointer ? 0 : 1));
++    os->writeU16(relativeMotion && pointerGrabbed ? 1 : 0);
++    os->writeU16(0);
++    os->writeU16(0);
++    os->writeS32(relativeMotion ? pseudoEncodingRelativeMotion :
++                                  pseudoEncodingQEMUPointerMotion);
++    nRectsInUpdate++;
++    needRelativePointer = false;
++  }
+   if (needQEMUKeyEvent) {
+     writeQEMUKeyEventRect();
+     needQEMUKeyEvent = false;
+diff --git a/common/rfb/SMsgWriter.h b/common/rfb/SMsgWriter.h
+index 113a937..fb7a4bb 100644
+--- a/common/rfb/SMsgWriter.h
++++ b/common/rfb/SMsgWriter.h
+@@ -91,6 +91,8 @@ namespace rfb {
+ 
+     // And QEMU keyboard event handshake
+     void writeQEMUKeyEvent();
++    void writeRelativePointer(bool relative);
++    void writeRelativeMotionSupport(bool grabbed = false);
+ 
+     // let the client know we support extended mouse button support
+     void writeExtendedMouseButtonsSupport();
+@@ -163,6 +165,10 @@ namespace rfb {
+     bool needCursorPos;
+     bool needLEDState;
+     bool needQEMUKeyEvent;
++    bool needRelativePointer = false;
++    bool relativePointer = false;
++    bool relativeMotion = false;
++    bool pointerGrabbed = false;
+     bool needExtMouseButtonsEvent;
+ 
+     typedef struct {
+diff --git a/common/rfb/ServerParams.h b/common/rfb/ServerParams.h
+index 6be9acd..6146eb4 100644
+--- a/common/rfb/ServerParams.h
++++ b/common/rfb/ServerParams.h
+@@ -76,6 +76,9 @@ namespace rfb {
+     void setClipboardCaps(uint32_t flags, const uint32_t* lengths);
+ 
+     bool supportsQEMUKeyEvent;
++    bool relativePointer = false;
++    bool relativeMotion = false;
++    bool pointerGrabbed = false;
+     bool supportsSetDesktopSize;
+     bool supportsFence;
+     bool supportsContinuousUpdates;
+diff --git a/common/rfb/VNCSConnectionST.cxx b/common/rfb/VNCSConnectionST.cxx
+index e14970f..56bd237 100644
+--- a/common/rfb/VNCSConnectionST.cxx
++++ b/common/rfb/VNCSConnectionST.cxx
+@@ -388,6 +388,14 @@ void VNCSConnectionST::cursorPositionChange()
+   setCursorPos();
+ }
+ 
++void VNCSConnectionST::setPointerGrabbed(bool grabbed)
++{
++  if (state() != RFBSTATE_NORMAL || !client.relativeMotion)
++    return;
++  writer()->writeRelativeMotionSupport(grabbed);
++  writeFramebufferUpdateOrClose();
++}
++
+ // needRenderedCursor() returns true if this client needs the server-side
+ // rendered cursor.  This may be because it does not support local cursor or
+ // because the current cursor position has not been set by this client.
+@@ -405,6 +413,8 @@ bool VNCSConnectionST::needRenderedCursor()
+ 
+   if (!client.supportsLocalCursor())
+     return true;
++  if (server->isPointerGrabbed())
++    return false;
+   if ((server->getCursorPos() != pointerEventPos) &&
+       (time(nullptr) - pointerEventTime) > 0)
+     return true;
+@@ -486,6 +496,35 @@ void VNCSConnectionST::setPixelFormat(const PixelFormat& pf)
+   encodeManager.forceRefresh(server->getPixelBuffer()->getRect());
+ }
+ 
++bool VNCSConnectionST::supportsRelativePointer()
++{
++  return server->supportsRelativePointer();
++}
++
++void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
++{
++  SConnection::setEncodings(nEncodings, encodings);
++  if (client.relativeMotion)
++    writer()->writeRelativeMotionSupport(server->isPointerGrabbed());
++}
++
++void VNCSConnectionST::relativeMotion(const core::Point& delta)
++{
++  if (rfb::Server::idleTimeout)
++    idleTimer.start(core::secsToMillis(rfb::Server::idleTimeout));
++  pointerEventTime = time(nullptr);
++  if (!accessCheck(AccessPtrEvents))
++    return;
++  server->relativeMotion(delta);
++}
++
++void VNCSConnectionST::cameraMotion(const core::Point& delta, bool active)
++{
++  if (!accessCheck(AccessPtrEvents))
++    return;
++  server->cameraMotion(delta, active);
++}
++
+ void VNCSConnectionST::pointerEvent(const core::Point& pos,
+                                     uint16_t buttonMask)
+ {
+@@ -493,6 +532,10 @@ void VNCSConnectionST::pointerEvent(const core::Point& pos,
+     idleTimer.start(core::secsToMillis(rfb::Server::idleTimeout));
+   pointerEventTime = time(nullptr);
+   if (!accessCheck(AccessPtrEvents)) return;
++  if (client.relativePointer) {
++    server->pointerEvent(this, {pos.x - 0x7fff, pos.y - 0x7fff}, buttonMask, true);
++    return;
++  }
+   pointerEventPos = pos;
+   server->pointerEvent(this, pointerEventPos, buttonMask);
+ }
+diff --git a/common/rfb/VNCSConnectionST.h b/common/rfb/VNCSConnectionST.h
+index b7785e7..4aaffad 100644
+--- a/common/rfb/VNCSConnectionST.h
++++ b/common/rfb/VNCSConnectionST.h
+@@ -100,6 +100,7 @@ namespace rfb {
+     // the server.  If the client supports being informed about these changes then
+     // it will arrange for the new cursor position to be sent to the client.
+     void cursorPositionChange();
++    void setPointerGrabbed(bool grabbed);
+ 
+     // needRenderedCursor() returns true if this client needs the server-side
+     // rendered cursor.  This may be because it does not support local cursor
+@@ -125,8 +126,12 @@ namespace rfb {
+     void queryConnection(const char* userName) override;
+     void clientReady(bool shared) override;
+     void setPixelFormat(const PixelFormat& pf) override;
++    void setEncodings(int nEncodings, const int32_t* encodings) override;
++    bool supportsRelativePointer() override;
+     void pointerEvent(const core::Point& pos,
+                       uint16_t buttonMask) override;
++    void relativeMotion(const core::Point& delta) override;
++    void cameraMotion(const core::Point& delta, bool active) override;
+     void keyEvent(uint32_t keysym, uint32_t keycode,
+                   bool down) override;
+     void framebufferUpdateRequest(const core::Rect& r,
+diff --git a/common/rfb/VNCServer.h b/common/rfb/VNCServer.h
+index 4d9b31e..74745ca 100644
+--- a/common/rfb/VNCServer.h
++++ b/common/rfb/VNCServer.h
+@@ -81,6 +81,10 @@ namespace rfb {
+     virtual uint64_t getMsc() = 0;
+     virtual void queueMsc(uint64_t target) = 0;
+ 
++    // setPointerGrabbedState() reports whether a remote application has
++    // captured the pointer.
++    virtual void setPointerGrabbedState(bool grabbed) = 0;
++
+     // setPixelBuffer() tells the server to use the given pixel buffer (and
+     // optionally a modified screen layout).  If this differs in size from
+     // the previous pixel buffer, this may result in protocol messages being
+diff --git a/common/rfb/VNCServerST.cxx b/common/rfb/VNCServerST.cxx
+index a7d68d7..46c2562 100644
+--- a/common/rfb/VNCServerST.cxx
++++ b/common/rfb/VNCServerST.cxx
+@@ -87,11 +87,11 @@ static core::LogWriter connectionsLog("Connections");
+ VNCServerST::VNCServerST(const char* name_, SDesktop* desktop_)
+   : blHosts(&blacklist), desktop(desktop_), desktopStarted(false),
+     desktopStarting(false), blockCounter(0), pb(nullptr),
+-    ledState(ledUnknown), name(name_), pointerClient(nullptr),
+-    clipboardClient(nullptr), pointerClientTime(0),
++    ledState(ledUnknown), name(name_), pointerClient(nullptr),    clipboardClient(nullptr), pointerClientTime(0),
+     comparer(nullptr), cursor(new Cursor(0, 0, {}, nullptr)),
+     renderedCursorInvalid(false),
+     keyRemapper(&KeyRemapper::defInstance),
++    pointerGrabbedState(false),
+     idleTimer(this), disconnectTimer(this), connectTimer(this),
+     msc(0), queuedMsc(0), frameTimer(this)
+ {
+@@ -556,9 +556,23 @@ void VNCServerST::keyEvent(uint32_t keysym, uint32_t keycode, bool down)
+   desktop->keyEvent(keysym, keycode, down);
+ }
+ 
++bool VNCServerST::supportsRelativePointer()
++{
++  return desktop->supportsRelativePointer();
++}
++
++void VNCServerST::setPointerGrabbedState(bool grabbed)
++{
++  if (pointerGrabbedState == grabbed)
++    return;
++  pointerGrabbedState = grabbed;
++  for (auto* client : clients)
++    client->setPointerGrabbed(grabbed);
++}
++
+ void VNCServerST::pointerEvent(VNCSConnectionST* client,
+                                const core::Point& pos,
+-                               uint16_t buttonMask)
++                               uint16_t buttonMask, bool relative)
+ {
+   time_t now = time(nullptr);
+ 
+@@ -581,7 +595,28 @@ void VNCServerST::pointerEvent(VNCSConnectionST* client,
+   else
+     pointerClient = nullptr;
+ 
+-  desktop->pointerEvent(pos, buttonMask);
++  if (relative)
++    desktop->relativePointerEvent(pos, buttonMask);
++  else
++    desktop->pointerEvent(pos, buttonMask);
++}
++
++void VNCServerST::relativeMotion(const core::Point& delta)
++{
++  if (!rfb::Server::acceptPointerEvents)
++    return;
++
++  if (rfb::Server::maxIdleTime)
++    idleTimer.start(core::secsToMillis(rfb::Server::maxIdleTime));
++
++  desktop->relativeMotion(delta);
++}
++
++void VNCServerST::cameraMotion(const core::Point& delta, bool active)
++{
++  if (!rfb::Server::acceptPointerEvents)
++    return;
++  desktop->cameraMotion(delta, active);
+ }
+ 
+ void VNCServerST::handleClipboardRequest(VNCSConnectionST* client)
+diff --git a/common/rfb/VNCServerST.h b/common/rfb/VNCServerST.h
+index 1188b9c..e861230 100644
+--- a/common/rfb/VNCServerST.h
++++ b/common/rfb/VNCServerST.h
+@@ -120,8 +120,13 @@ namespace rfb {
+ 
+     // Event handlers
+     void keyEvent(uint32_t keysym, uint32_t keycode, bool down);
++    bool supportsRelativePointer();
++    bool isPointerGrabbed() const { return pointerGrabbedState; }
++    void setPointerGrabbedState(bool grabbed) override;
+     void pointerEvent(VNCSConnectionST* client,
+-                      const core::Point& pos, uint16_t buttonMask);
++                      const core::Point& pos, uint16_t buttonMask, bool relative = false);
++    void relativeMotion(const core::Point& delta);
++    void cameraMotion(const core::Point& delta, bool active);
+ 
+     void handleClipboardRequest(VNCSConnectionST* client);
+     void handleClipboardAnnounce(VNCSConnectionST* client, bool available);
+@@ -209,6 +214,8 @@ namespace rfb {
+ 
+     KeyRemapper* keyRemapper;
+ 
++    bool pointerGrabbedState;
++
+     core::Timer idleTimer;
+     core::Timer disconnectTimer;
+     core::Timer connectTimer;
+diff --git a/common/rfb/encodings.h b/common/rfb/encodings.h
+index 01fc738..a56b0b8 100644
+--- a/common/rfb/encodings.h
++++ b/common/rfb/encodings.h
+@@ -43,7 +43,9 @@ namespace rfb {
+   const int pseudoEncodingFence = -312;
+   const int pseudoEncodingContinuousUpdates = -313;
+   const int pseudoEncodingCursorWithAlpha = -314;
++  const int pseudoEncodingQEMUPointerMotion = -257;
+   const int pseudoEncodingQEMUKeyEvent = -258;
++  const int pseudoEncodingRelativeMotion = -259;
+ 
+   // TightVNC-specific
+   const int pseudoEncodingLastRect = -224;
+diff --git a/common/rfb/msgTypes.h b/common/rfb/msgTypes.h
+index a17493c..27e37f0 100644
+--- a/common/rfb/msgTypes.h
++++ b/common/rfb/msgTypes.h
+@@ -47,5 +47,13 @@ namespace rfb {
+   const int msgTypeSetDesktopSize = 251;
+ 
+   const int msgTypeQEMUClientMessage = 255;
++
++  // Relative motion that is applied only while the remote pointer is
++  // grabbed; ordinary PointerEvent stays absolute.
++  const int msgTypeRelativeMotion = 7;
++
++  // Camera motion carries its own on/off state, so the client decides when a
++  // right-drag is camera movement even if the app never grabs the pointer.
++  const int msgTypeCameraMotion = 8;
+ }
+ #endif
+diff --git a/unix/xserver/hw/vnc/XserverDesktop.cc b/unix/xserver/hw/vnc/XserverDesktop.cc
+index 1a7a06d..48de21c 100644
+--- a/unix/xserver/hw/vnc/XserverDesktop.cc
++++ b/unix/xserver/hw/vnc/XserverDesktop.cc
+@@ -62,6 +62,8 @@ void vncPresentMscEvent(uint64_t id, uint64_t msc);
+ }
+ 
+ static core::LogWriter vlog("XserverDesktop");
++static core::BoolParameter relativePointer(
++  "RelativePointer", "Experimental QEMU relative pointer mode (Xvnc only)", false);
+ 
+ core::BoolParameter
+   rawKeyboard("RawKeyboard",
+@@ -74,6 +76,11 @@ core::IntParameter
+                       "connection", 10, 0, INT_MAX);
+ 
+ 
++bool XserverDesktop::supportsRelativePointer()
++{
++  return relativePointer;
++}
++
+ XserverDesktop::XserverDesktop(int screenIndex_,
+                                std::list<network::SocketListener*> listeners_,
+                                const char* name, const rfb::PixelFormat &pf,
+@@ -82,7 +89,9 @@ XserverDesktop::XserverDesktop(int screenIndex_,
+   : screenIndex(screenIndex_),
+     server(0), listeners(listeners_),
+     shadowFramebuffer(nullptr),
+-    queryConnectId(0), queryConnectTimer(this)
++    queryConnectId(0), queryConnectTimer(this),
++    pointerGrabbed(false),
++    cameraActive(false)
+ {
+   format = pf;
+ 
+@@ -401,6 +410,14 @@ void XserverDesktop::blockHandler(int* timeout)
+   vncInitInputDevice();
+ 
+   try {
++    // Track whether a remote application captured the pointer. While it
++    // holds the pointer, do not render a server-side cursor; the game owns it.
++    bool grabbed = vncPointerIsGrabbed() != 0;
++    if (grabbed != pointerGrabbed) {
++      pointerGrabbed = grabbed;
++      server->setPointerGrabbedState(grabbed);
++    }
++
+     std::list<network::Socket*> sockets;
+     std::list<network::Socket*>::iterator i;
+     server->getSockets(&sockets);
+@@ -484,11 +501,41 @@ void XserverDesktop::terminate()
+   kill(getpid(), SIGTERM);
+ }
+ 
++void XserverDesktop::relativePointerEvent(const core::Point& delta, uint16_t buttonMask)
++{
++  if (!vncPointerIsGrabbed())
++    return;
++  vncPointerMoveRelative(delta.x, delta.y);
++  vncPointerButtonAction(buttonMask);
++}
++
++void XserverDesktop::relativeMotion(const core::Point& delta)
++{
++  // A remote application that holds the pointer owns relative motion: that is
++  // Roblox first person and shift lock, not only a right-button drag. The
++  // viewer only sends these deltas while the pointer is captured.
++  if (!vncPointerIsGrabbed())
++    return;
++  vncPointerMoveRelative(delta.x, delta.y);
++}
++
++void XserverDesktop::cameraMotion(const core::Point& delta, bool active)
++{
++  cameraActive = active;
++  if (active)
++    vncPointerMoveRelative(delta.x, delta.y);
++}
++
+ void XserverDesktop::pointerEvent(const core::Point& pos,
+                                   uint16_t buttonMask)
+ {
+-  vncPointerMove(pos.x + vncGetScreenX(screenIndex),
+-                 pos.y + vncGetScreenY(screenIndex));
++  // While the client reports camera motion, absolute positions must not fight
++  // the relative stream; the client's button release ends that mode.
++  if ((buttonMask & (1 << 2)) == 0)
++    cameraActive = false;
++  if (!cameraActive && (!vncPointerIsGrabbed() || !vncPointerRightButtonDown()))
++    vncPointerMove(pos.x + vncGetScreenX(screenIndex),
++                   pos.y + vncGetScreenY(screenIndex));
+   vncPointerButtonAction(buttonMask);
+ }
+ 
+diff --git a/unix/xserver/hw/vnc/XserverDesktop.h b/unix/xserver/hw/vnc/XserverDesktop.h
+index 37f5b1b..35a2e9a 100644
+--- a/unix/xserver/hw/vnc/XserverDesktop.h
++++ b/unix/xserver/hw/vnc/XserverDesktop.h
+@@ -97,6 +97,10 @@ public:
+   void terminate() override;
+   void queryConnection(network::Socket* sock,
+                        const char* userName) override;
++  bool supportsRelativePointer() override;
++  void relativePointerEvent(const core::Point& delta, uint16_t buttonMask) override;
++  void relativeMotion(const core::Point& delta) override;
++  void cameraMotion(const core::Point& delta, bool active) override;
+   void pointerEvent(const core::Point& pos,
+                     uint16_t buttonMask) override;
+   void keyEvent(uint32_t keysym, uint32_t keycode, bool down) override;
+@@ -138,5 +142,8 @@ private:
+   std::map<uint64_t, uint64_t> pendingMsc;
+ 
+   core::Point oldCursorPos;
++
++  bool pointerGrabbed;
++  bool cameraActive;
+ };
+ #endif
+diff --git a/unix/xserver/hw/vnc/vncInput.c b/unix/xserver/hw/vnc/vncInput.c
+index f83806f..296f22f 100644
+--- a/unix/xserver/hw/vnc/vncInput.c
++++ b/unix/xserver/hw/vnc/vncInput.c
+@@ -147,6 +147,18 @@ void vncPointerButtonAction(int buttonMask)
+ 	oldButtonMask = buttonMask;
+ }
+ 
++void vncPointerMoveRelative(int dx, int dy)
++{
++	int valuators[2] = { dx, dy };
++	ValuatorMask mask;
++	if (!dx && !dy)
++		return;
++	valuator_mask_set_range(&mask, 0, 2, valuators);
++	/* Keep raw XI2 deltas intact, without server acceleration. */
++	QueuePointerEvents(vncPointerDev, MotionNotify, 0,
++	                   POINTER_RELATIVE, &mask);
++}
++
+ void vncPointerMove(int x, int y)
+ {
+ 	int valuators[2];
+@@ -182,6 +194,22 @@ void vncGetPointerPos(int *x, int *y)
+ 	*y = cursorPosY;
+ }
+ 
++int vncPointerIsGrabbed(void)
++{
++	if (inputInfo.pointer == NULL)
++		return 0;
++
++	/* Only an explicit grab (e.g. a game capturing the pointer), not
++	 * the implicit grab created while a button is held. */
++	return inputInfo.pointer->deviceGrab.grab != NULL &&
++	       !inputInfo.pointer->deviceGrab.implicitGrab;
++}
++
++int vncPointerRightButtonDown(void)
++{
++	return (oldButtonMask & (1 << 2)) != 0;
++}
++
+ static int vncPointerProc(DeviceIntPtr pDevice, int onoff)
+ {
+ 	BYTE map[BUTTONS + 1];
+diff --git a/unix/xserver/hw/vnc/vncInput.h b/unix/xserver/hw/vnc/vncInput.h
+index 0a130ad..498cb99 100644
+--- a/unix/xserver/hw/vnc/vncInput.h
++++ b/unix/xserver/hw/vnc/vncInput.h
+@@ -33,7 +33,10 @@ void vncInitInputDevice(void);
+ 
+ void vncPointerButtonAction(int buttonMask);
+ void vncPointerMove(int x, int y);
++void vncPointerMoveRelative(int dx, int dy);
+ void vncGetPointerPos(int *x, int *y);
++int vncPointerIsGrabbed(void);
++int vncPointerRightButtonDown(void);
+ 
+ void vncKeyboardEvent(KeySym keysym, unsigned xtcode, int down);
+ 
+diff --git a/vncviewer/CConn.cxx b/vncviewer/CConn.cxx
+index e1db7e7..3b6d323 100644
+--- a/vncviewer/CConn.cxx
++++ b/vncviewer/CConn.cxx
+@@ -79,6 +79,7 @@ static const unsigned bpsEstimateWindow = 1000;
+ 
+ CConn::CConn()
+   : serverPort(0), sock(nullptr), desktop(nullptr),
++    lastRelativePointer(::relativePointer),
+     updateCount(0), pixelCount(0),
+     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
+ {
+@@ -346,6 +347,37 @@ void CConn::initDone()
+   updatePixelFormat();
+ }
+ 
++bool CConn::supportsRelativePointer()
++{
++  return ::relativePointer && desktop &&
++    desktop->prepareRelativePointer();
++}
++
++void CConn::setRelativePointer(bool relative)
++{
++  vlog.info("Experimental pointer mode: %s", relative ? "relative" : "absolute");
++  CConnection::setRelativePointer(relative);
++  if (desktop)
++    desktop->relativePointerChanged();
++}
++
++void CConn::setRelativeMotion(bool relative)
++{
++  if (server.relativeMotion != relative)
++    vlog.info("Relative motion support: %s", relative ? "on" : "off");
++  CConnection::setRelativeMotion(relative);
++}
++
++void CConn::setPointerGrabbed(bool grabbed)
++{
++  if (server.pointerGrabbed == grabbed)
++    return;
++  CConnection::setPointerGrabbed(grabbed);
++  vlog.info("Remote pointer capture: %s", grabbed ? "on" : "off");
++  if (desktop)
++    desktop->updateCameraCapture();
++}
++
+ void CConn::setExtendedDesktopSize(unsigned reason, unsigned result,
+                                    int w, int h,
+                                    const rfb::ScreenSet& layout)
+@@ -589,6 +621,10 @@ void CConn::handleOptions(void *data)
+   self->updateCompressLevel();
+   self->updateQualityLevel();
+   self->updatePixelFormat();
++  if (self->lastRelativePointer != bool(::relativePointer)) {
++    self->lastRelativePointer = ::relativePointer;
++    self->requestEncodingRefresh();
++  }
+ }
+ 
+ void CConn::handleUpdateTimeout(void *data)
+diff --git a/vncviewer/CConn.h b/vncviewer/CConn.h
+index bc30d9b..c4cd8f1 100644
+--- a/vncviewer/CConn.h
++++ b/vncviewer/CConn.h
+@@ -43,6 +43,7 @@ public:
+   unsigned getUpdateCount();
+   unsigned getPixelCount();
+   unsigned getPosition();
++  using rfb::CConnection::requestEncodingRefresh;
+ 
+ protected:
+ 
+@@ -60,6 +61,10 @@ protected:
+                      std::string *password) override;
+ 
+   void initDone() override;
++  bool supportsRelativePointer() override;
++  void setRelativePointer(bool relative) override;
++  void setRelativeMotion(bool relative) override;
++  void setPointerGrabbed(bool grabbed) override;
+ 
+   void setExtendedDesktopSize(unsigned reason, unsigned result,
+                               int w, int h,
+@@ -102,6 +107,7 @@ private:
+   network::Socket* sock;
+ 
+   DesktopWindow *desktop;
++  bool lastRelativePointer;
+ 
+   unsigned updateCount;
+   unsigned pixelCount;
+diff --git a/vncviewer/DesktopWindow.cxx b/vncviewer/DesktopWindow.cxx
+index c293f79..d99d301 100644
+--- a/vncviewer/DesktopWindow.cxx
++++ b/vncviewer/DesktopWindow.cxx
+@@ -1282,8 +1282,27 @@ void DesktopWindow::ungrabKeyboard()
+ }
+ 
+ 
++bool DesktopWindow::prepareRelativePointer()
++{
++  return viewport->prepareRelativePointer();
++}
++
++void DesktopWindow::relativePointerChanged()
++{
++  viewport->relativePointerChanged();
++}
++
++void DesktopWindow::updateCameraCapture()
++{
++  viewport->updateCameraCapture();
++}
++
+ void DesktopWindow::grabPointer()
+ {
++  // Only an actual right-drag camera gesture may grab the local pointer.
++  if (::relativePointer)
++    return;
++
+ #if !defined(WIN32) && !defined(__APPLE__)
+   // We also need to grab the pointer as some WMs like to grab buttons
+   // combined with modifies (e.g. Alt+Button0 in metacity).
+@@ -1295,12 +1314,18 @@ void DesktopWindow::grabPointer()
+ #endif
+ 
+   mouseGrabbed = true;
++  if (::relativePointer)
++    cc->requestEncodingRefresh();
+ }
+ 
+ 
+ void DesktopWindow::ungrabPointer()
+ {
++  if (::relativePointer || (mouseGrabbed && cc->server.relativePointer))
++    viewport->releaseRelativePointer();
+   mouseGrabbed = false;
++  if (::relativePointer)
++    cc->requestEncodingRefresh();
+ 
+ #if !defined(WIN32) && !defined(__APPLE__)
+   x11_ungrab_pointer(fl_xid(this));
+diff --git a/vncviewer/DesktopWindow.h b/vncviewer/DesktopWindow.h
+index af1b747..284fd93 100644
+--- a/vncviewer/DesktopWindow.h
++++ b/vncviewer/DesktopWindow.h
+@@ -83,6 +83,10 @@ public:
+   // Grab keyboard events from desktop environment
+   void grabKeyboard();
+   void ungrabKeyboard();
++  bool prepareRelativePointer();
++  void relativePointerChanged();
++  void updateCameraCapture();
++  bool pointerGrabbed() const { return mouseGrabbed; }
+ 
+ private:
+   void addOverlayTip(const char *text, ...)
+diff --git a/vncviewer/Viewport.cxx b/vncviewer/Viewport.cxx
+index ed441f5..33f5ed5 100644
+--- a/vncviewer/Viewport.cxx
++++ b/vncviewer/Viewport.cxx
+@@ -54,6 +54,7 @@
+ #include "DesktopWindow.h"
+ #include "i18n.h"
+ #include "parameters.h"
++#include "touch.h"
+ #include "vncviewer.h"
+ 
+ #include "PlatformPixelBuffer.h"
+@@ -71,6 +72,7 @@
+ #include "KeyboardMacOS.h"
+ #else
+ #include "KeyboardX11.h"
++#include <X11/extensions/XInput2.h>
+ #endif
+ 
+ #ifdef __APPLE__
+@@ -92,10 +94,14 @@ static const int FAKE_DEL_KEY_CODE = 0x10003;
+ 
+ // Used for fake key presses for lock key sync
+ static const int FAKE_KEY_CODE = 0xffff;
++// Pixels a right-drag must move before it becomes camera motion.
++static const int CAMERA_START_PX = 4;
+ 
+ Viewport::Viewport(int w, int h, CConn* cc_)
+   : Fl_Widget(0, 0, w, h), cc(cc_), frameBuffer(nullptr),
+     lastPointerPos(0, 0), lastButtonMask(0),
++    rawOpcode(0), rawX(0), rawY(0), relX(0), relY(0),
++    cameraCaptured(false), cameraAnchor(0, 0),
+     keyboard(nullptr), shortcutBypass(false), shortcutActive(false),
+     firstLEDState(true), pendingClientClipboard(false),
+     menuCtrlKey(false), menuAltKey(false), cursor(nullptr),
+@@ -150,6 +156,15 @@ Viewport::Viewport(int w, int h, CConn* cc_)
+ 
+ Viewport::~Viewport()
+ {
++  stopCameraCapture(false);
++  Fl::remove_timeout(handleRelativeTimeout, this);
++#if !defined(WIN32) && !defined(__APPLE__)
++  if (rawOpcode) {
++    unsigned char mask[XIMaskLen(XI_RawMotion)] = {0};
++    XIEventMask events = {XIAllMasterDevices, sizeof(mask), mask};
++    XISelectEvents(fl_display, DefaultRootWindow(fl_display), &events, 1);
++  }
++#endif
+   // Unregister all timeouts in case they get a change tro trigger
+   // again later when this object is already gone.
+   Fl::remove_timeout(handlePointerTimeout, this);
+@@ -250,6 +265,7 @@ void Viewport::setCursor()
+ 
+   if (Fl::belowmouse() == this)
+     showCursor();
++  updateCameraCapture();
+ }
+ 
+ void Viewport::showCursor()
+@@ -463,6 +479,8 @@ int Viewport::handle(int event)
+     return 1;
+ 
+   case FL_LEAVE:
++    if (cameraCaptured)
++      return 1;
+     window()->cursor(FL_CURSOR_DEFAULT);
+     // We want a last move event to help trigger edge stuff
+     handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()}, 0);
+@@ -532,6 +550,8 @@ int Viewport::handle(int event)
+     return 1;
+ 
+   case FL_UNFOCUS:
++    if (::relativePointer)
++      releaseRelativePointer();
+     // We won't get more key events, so reset our knowledge about keys
+     resetKeyboard();
+     return 1;
+@@ -551,6 +571,24 @@ void Viewport::sendPointerEvent(const core::Point& pos,
+   if (viewOnly)
+       return;
+ 
++  if (cameraCaptured && !(buttonMask & (1 << 2)))
++    flushRelativeMotion();
++  if ((buttonMask & (1 << 2)) && !(lastButtonMask & (1 << 2)))
++    cameraAnchor = pos;
++
++  if (cc->server.relativePointer) {
++    if (buttonMask != lastButtonMask) {
++      try {
++        cc->writer()->writeRelativePointer({0, 0}, buttonMask);
++      } catch (std::exception& e) {
++        vlog.error("%s", e.what());
++        abort_connection_with_unexpected_error(e);
++      }
++    }
++    lastButtonMask = buttonMask;
++    return;
++  }
++
+   if ((pointerEventInterval == 0) || (buttonMask != lastButtonMask)) {
+     try {
+       cc->writer()->writePointerEvent(pos, buttonMask);
+@@ -565,6 +603,7 @@ void Viewport::sendPointerEvent(const core::Point& pos,
+   }
+   lastPointerPos = pos;
+   lastButtonMask = buttonMask;
++  updateCameraCapture();
+ }
+ 
+ bool Viewport::hasFocus()
+@@ -578,6 +617,173 @@ bool Viewport::hasFocus()
+   return focus == this;
+ }
+ 
++bool Viewport::prepareRelativePointer()
++{
++#if !defined(WIN32) && !defined(__APPLE__)
++  if (rawOpcode)
++    return true;
++  int opcode, ev, err;
++  int major = 2, minor = 2;
++  if (!XQueryExtension(fl_display, "XInputExtension", &opcode, &ev, &err) ||
++      XIQueryVersion(fl_display, &major, &minor) != Success)
++    return false;
++  unsigned char mask[XIMaskLen(XI_RawMotion)] = {0};
++  XISetMask(mask, XI_RawMotion);
++  XIEventMask events = {XIAllMasterDevices, sizeof(mask), mask};
++  if (XISelectEvents(fl_display, DefaultRootWindow(fl_display), &events, 1) != Success)
++    return false;
++  rawOpcode = opcode;
++  return true;
++#else
++  return false;
++#endif
++}
++
++bool Viewport::relativeMotionActive()
++{
++  Fl_Widget* below;
++
++  if (!(rawOpcode && relativePointer && cc->server.relativeMotion &&
++        !viewOnly))
++    return false;
++
++  // Roblox shift lock is a toggle and the session's grab report flaps on and
++  // off while it is on. Send the raw deltas whenever the viewer has focus in
++  // relative mode; the server applies them only while a client holds the
++  // pointer, so this is harmless outside game capture and no longer stalls
++  // when the host cursor leaves the viewport.
++  (void)below;
++  return hasFocus();
++}
++
++void Viewport::flushRelativeMotion()
++{
++  int dx, dy;
++
++  Fl::remove_timeout(handleRelativeTimeout, this);
++
++  dx = (int)relX;
++  dy = (int)relY;
++  relX -= dx;
++  relY -= dy;
++
++  if ((!dx && !dy) || !relativeMotionActive())
++    return;
++
++  try {
++    if (cameraCaptured)
++      cc->writer()->writeCameraMotion({dx, dy}, true);
++    else
++      cc->writer()->writeRelativeMotion({dx, dy});
++  } catch (std::exception& e) {
++    vlog.error("%s", e.what());
++    abort_connection_with_unexpected_error(e);
++  }
++}
++
++void Viewport::handleRelativeTimeout(void *data)
++{
++  Viewport *self = (Viewport *)data;
++
++  assert(self);
++
++  self->flushRelativeMotion();
++}
++
++void Viewport::relativePointerChanged()
++{
++  stopCameraCapture(false);
++  Fl::remove_timeout(handlePointerTimeout, this);
++  Fl::remove_timeout(handleRelativeTimeout, this);
++  rawX = rawY = 0;
++  relX = relY = 0;
++  lastButtonMask = 0;
++  showCursor();
++}
++
++void Viewport::releaseRelativePointer()
++{
++  Fl::remove_timeout(handlePointerTimeout, this);
++  Fl::remove_timeout(handleRelativeTimeout, this);
++  stopCameraCapture(false);
++  rawX = rawY = 0;
++  relX = relY = 0;
++  if (lastButtonMask && cc->state() == rfb::CConnection::RFBSTATE_NORMAL) {
++    try {
++      if (cc->server.relativePointer)
++        cc->writer()->writeRelativePointer({0, 0}, 0);
++      else
++        cc->writer()->writePointerEvent(lastPointerPos, 0);
++    } catch (std::exception& e) {
++      vlog.error("%s", e.what());
++      abort_connection_with_unexpected_error(e);
++    }
++  }
++  lastButtonMask = 0;
++  if (Fl::belowmouse() == this)
++    showCursor();
++  else
++    window()->cursor(FL_CURSOR_DEFAULT);
++}
++
++void Viewport::updateCameraCapture()
++{
++#if !defined(WIN32) && !defined(__APPLE__)
++  // The client decides, so any app works: a right-drag that actually moves is
++  // camera motion, no matter how the app deals with the pointer.
++  int adx = lastPointerPos.x - cameraAnchor.x;
++  int ady = lastPointerPos.y - cameraAnchor.y;
++  bool moved = adx <= -CAMERA_START_PX || adx >= CAMERA_START_PX ||
++               ady <= -CAMERA_START_PX || ady >= CAMERA_START_PX;
++  bool capture = rawOpcode && ::relativePointer && cc->server.relativeMotion &&
++                 (lastButtonMask & (1 << 2)) && !viewOnly && hasFocus() &&
++                 (cameraCaptured || moved);
++  if (capture == cameraCaptured)
++    return;
++  if (!capture) {
++    stopCameraCapture(hasFocus());
++    return;
++  }
++  if (!x11_grab_pointer(fl_xid(window()))) {
++    vlog.error("Cannot capture the pointer for camera movement");
++    return;
++  }
++  cameraCaptured = true;
++  if (cc->state() == rfb::CConnection::RFBSTATE_NORMAL) {
++    try {
++      cc->writer()->writeCameraMotion({0, 0}, true);
++    } catch (std::exception& e) {
++      vlog.error("%s", e.what());
++      abort_connection_with_unexpected_error(e);
++    }
++  }
++  XWarpPointer(fl_display, None, fl_xid(window()), 0, 0, 0, 0,
++               window()->w() / 2, window()->h() / 2);
++#endif
++}
++
++void Viewport::stopCameraCapture(bool restore)
++{
++  if (!cameraCaptured)
++    return;
++  cameraCaptured = false;
++  if (cc->state() == rfb::CConnection::RFBSTATE_NORMAL) {
++    try {
++      cc->writer()->writeCameraMotion({0, 0}, false);
++    } catch (std::exception& e) {
++      vlog.error("%s", e.what());
++    }
++  }
++#if !defined(WIN32) && !defined(__APPLE__)
++  x11_ungrab_pointer(fl_xid(window()));
++  if (restore)
++    XWarpPointer(fl_display, None, fl_xid(window()), 0, 0, 0, 0,
++                 cameraAnchor.x + x(), cameraAnchor.y + y());
++#else
++  (void)restore;
++#endif
++}
++
+ void Viewport::handleClipboardChange(int source, void *data)
+ {
+   Viewport *self = (Viewport *)data;
+@@ -653,6 +859,16 @@ void Viewport::handlePointerEvent(const core::Point& pos,
+                                   uint16_t buttonMask)
+ {
+   filterPointerEvent(pos, buttonMask);
++#if !defined(WIN32) && !defined(__APPLE__)
++  // Warp only core coordinates; XWarpPointer does not add raw camera deltas.
++  if (cameraCaptured) {
++    int wx = pos.x + x(), wy = pos.y + y();
++    if (wx < 32 || wx >= window()->w() - 32 ||
++        wy < 32 || wy >= window()->h() - 32)
++      XWarpPointer(fl_display, None, fl_xid(window()), 0, 0, 0, 0,
++                   window()->w() / 2, window()->h() / 2);
++  }
++#endif
+ }
+ 
+ 
+@@ -662,6 +878,9 @@ void Viewport::handlePointerTimeout(void *data)
+ 
+   assert(self);
+ 
++  if (self->cc->server.relativePointer)
++    return;
++
+   try {
+     self->cc->writer()->writePointerEvent(self->lastPointerPos,
+                                           self->lastButtonMask);
+@@ -882,7 +1101,6 @@ void Viewport::sendKeyRelease(int systemKeyCode)
+   }
+ }
+ 
+-
+ int Viewport::handleSystemEvent(void *event, void *data)
+ {
+   Viewport *self = (Viewport *)data;
+@@ -890,6 +1108,57 @@ int Viewport::handleSystemEvent(void *event, void *data)
+ 
+   assert(self);
+ 
++#if !defined(WIN32) && !defined(__APPLE__)
++  XEvent *xevent = (XEvent*)event;
++  if (self->rawOpcode && xevent->type == GenericEvent &&
++      xevent->xcookie.extension == self->rawOpcode &&
++      xevent->xcookie.evtype == XI_RawMotion) {
++    if (!XGetEventData(fl_display, &xevent->xcookie))
++      return 1;
++    if (self->relativeMotionActive()) {
++      XIRawEvent *raw = (XIRawEvent*)xevent->xcookie.data;
++      double *value = raw->raw_values;
++      for (int axis = 0; axis < raw->valuators.mask_len * 8; axis++) {
++        if (!XIMaskIsSet(raw->valuators.mask, axis))
++          continue;
++        if (axis == 0) self->rawX += *value;
++        if (axis == 1) self->rawY += *value;
++        value++;
++      }
++      // shortcut: standard X/Y relative mice only; map valuator labels
++      // before supporting tablets or other absolute devices.
++      int dx = (int)self->rawX, dy = (int)self->rawY;
++      self->rawX -= dx;
++      self->rawY -= dy;
++      // Diagnostic for shift lock: one line per second of raw device motion.
++      static int traceCount;
++      if (((++traceCount) % 60) == 0)
++        vlog.info("RERDP-CAM grabbed=%d focus=%d below=%d camera=%d active=%d dx=%d dy=%d",
++                  self->cc->server.pointerGrabbed ? 1 : 0, self->hasFocus() ? 1 : 0,
++                  Fl::belowmouse() == self ? 1 : 0, self->cameraCaptured ? 1 : 0,
++                  self->relativeMotionActive() ? 1 : 0, dx, dy);
++      vlog.debug("Relative raw device=%d source=%d dx=%d dy=%d time=%lu serial=%lu",
++                 raw->deviceid, raw->sourceid, dx, dy, raw->time, raw->serial);
++      // Rate-limit the relative stream like ordinary pointer events. Multiple
++      // raw events within the interval are coalesced; sums are preserved.
++      if (dx || dy) {
++        self->relX += dx;
++        self->relY += dy;
++        if (pointerEventInterval == 0) {
++          self->flushRelativeMotion();
++        } else if (!Fl::has_timeout(handleRelativeTimeout, self)) {
++          Fl::add_timeout((double)pointerEventInterval/1000.0,
++                          handleRelativeTimeout, self);
++        }
++      }
++    } else {
++      self->rawX = self->rawY = 0;
++    }
++    XFreeEventData(fl_display, &xevent->xcookie);
++    return 1;
++  }
++#endif
++
+   if (!self->hasFocus())
+     return 0;
+ 
+@@ -1056,6 +1325,11 @@ void Viewport::handleOptions(void *data)
+ 
+   self->shortcutHandler.setModifiers(modifierMask);
+ 
++  if (!::relativePointer || viewOnly)
++    self->releaseRelativePointer();
++  else
++    self->updateCameraCapture();
++
+   if (Fl::belowmouse() == self)
+     self->showCursor();
+ }
+diff --git a/vncviewer/Viewport.h b/vncviewer/Viewport.h
+index 226da78..8d254cd 100644
+--- a/vncviewer/Viewport.h
++++ b/vncviewer/Viewport.h
+@@ -69,6 +69,10 @@ public:
+   void resize(int x, int y, int w, int h) override;
+ 
+   int handle(int event) override;
++  bool prepareRelativePointer();
++  void relativePointerChanged();
++  void releaseRelativePointer();
++  void updateCameraCapture();
+ 
+ protected:
+   void sendPointerEvent(const core::Point& pos,
+@@ -76,6 +80,10 @@ protected:
+ 
+ private:
+   bool hasFocus();
++  bool relativeMotionActive();
++  void stopCameraCapture(bool restore);
++  void flushRelativeMotion();
++  static void handleRelativeTimeout(void *data);
+ 
+   // Show the currently set (or system) cursor
+   void showCursor();
+@@ -112,6 +120,11 @@ private:
+ 
+   core::Point lastPointerPos;
+   uint16_t lastButtonMask;
++  int rawOpcode;
++  double rawX, rawY;
++  double relX, relY;
++  bool cameraCaptured;
++  core::Point cameraAnchor;
+ 
+   Keyboard* keyboard;
+   ShortcutHandler shortcutHandler;
+diff --git a/vncviewer/XInputTouchHandler.cxx b/vncviewer/XInputTouchHandler.cxx
+index 545a097..9f2477f 100644
+--- a/vncviewer/XInputTouchHandler.cxx
++++ b/vncviewer/XInputTouchHandler.cxx
+@@ -38,6 +38,7 @@
+ #endif
+ 
+ #include "i18n.h"
++#include "parameters.h"
+ #include "XInputTouchHandler.h"
+ 
+ static core::LogWriter vlog("XInputTouchHandler");
+@@ -134,7 +135,9 @@ bool XInputTouchHandler::grabPointer()
+                        None,
+                        XIGrabModeAsync,
+                        XIGrabModeAsync,
+-                       True,
++                       // Root-selected raw events otherwise arrive via both
++                       // owner-events delivery and XI 2.1+ raw delivery.
++                       !relativePointer,
+                        &(curmasks[0]));
+ 
+     if (ret) {
+diff --git a/vncviewer/parameters.cxx b/vncviewer/parameters.cxx
+index 223f34f..9b2c67a 100644
+--- a/vncviewer/parameters.cxx
++++ b/vncviewer/parameters.cxx
+@@ -188,6 +188,12 @@ core::BoolParameter
+   viewOnly("ViewOnly",
+            "Don't send any mouse or keyboard events to the server",
+            false);
++core::BoolParameter
++  relativePointer("RelativePointer",
++                  "Send relative mouse movement using the experimental "
++                  "QEMU PointerMotion extension when the server supports it. "
++                  "Intended for applications that capture the pointer.",
++                  false);
+ core::BoolParameter
+   shared("Shared",
+          "Don't disconnect other viewers upon connection - "
+@@ -273,6 +279,7 @@ static core::VoidParameter* parameterArray[] = {
+   &fullScreenSelectedMonitors,
+   /* Input */
+   &viewOnly,
++  &relativePointer,
+   &emulateMiddleButton,
+   &alwaysCursor,
+   &cursorType,
+diff --git a/vncviewer/parameters.h b/vncviewer/parameters.h
+index bdaae57..768521a 100644
+--- a/vncviewer/parameters.h
++++ b/vncviewer/parameters.h
+@@ -62,6 +62,7 @@ extern core::BoolParameter remoteResize;
+ extern core::BoolParameter listenMode;
+ 
+ extern core::BoolParameter viewOnly;
++extern core::BoolParameter relativePointer;
+ extern core::BoolParameter shared;
+ 
+ extern core::BoolParameter acceptClipboard;
+diff --git a/vncviewer/touch.cxx b/vncviewer/touch.cxx
+index 8b99842..3539040 100644
+--- a/vncviewer/touch.cxx
++++ b/vncviewer/touch.cxx
+@@ -209,6 +209,9 @@ static int handleTouchEvent(void *event, void* /*data*/)
+     handlers.erase(xevent->xdestroywindow.window);
+   } else if (xevent->type == GenericEvent) {
+     if (xevent->xgeneric.extension == xi_major) {
++      // Raw events have a different layout and belong to Viewport.
++      if (xevent->xcookie.evtype == XI_RawMotion)
++        return 0;
+       XIDeviceEvent *devev;
+ 
+       if (!XGetEventData(fl_display, &xevent->xcookie)) {

@@ -1,0 +1,46 @@
+#!/bin/sh
+# Presents Cordial as Sober to tools that only know Sober (Revolution Macro).
+# Install as ~/.local/bin/flatpak for the session account and put that dir first in PATH.
+# Everything that is not Sober is passed straight to the real flatpak.
+REAL="${FLATPAK_REAL:-/usr/bin/flatpak}"
+SOBER=org.vinegarhq.Sober
+CORDIAL=io.github.luohoa97.Cordial
+
+has() { case "$1" in *"$SOBER"*) return 0;; esac; return 1; }
+
+case "$1" in
+ps)
+    # Rewrite Cordial's row in the real table, so instance ids and pids stay valid.
+    # No header line when piped, so rewrite the row and leave every other line untouched.
+    "$REAL" ps | awk -v c="$CORDIAL" -v s="$SOBER" '{ if ($3 == c) sub(c, s); print }'
+    exit 0
+    ;;
+kill)
+    for a in "$@"; do
+        if has "$a"; then exec "$REAL" kill "$CORDIAL"; fi
+    done
+    ;;
+run)
+    # The macro calls 'flatpak run <app> [args]' with the app id first; the profile has to be
+    # named explicitly, otherwise Cordial opens its profile chooser and no game window appears.
+    shift
+    app=${1:-}
+    [ $# -gt 0 ] && shift
+    case "$app" in
+        *"$SOBER"*)
+            # The macro finds windows over X11; a Wayland toplevel is invisible to it, so the
+            # client is put on Cordial's X11 display backend and given the Sober identity.
+            export RESOURCE_NAME="$SOBER" CORDIAL_X11=1
+            exec "$REAL" run "$CORDIAL" --profile "${CORDIAL_PROFILE:-main}" "$@"
+            ;;
+    esac
+    exec "$REAL" run "$app" "$@"
+    ;;
+info)
+    for a in "$@"; do
+        if has "$a"; then set -- $(printf '%s ' "$@" | sed "s/$SOBER/$CORDIAL/g"); break; fi
+    done
+    ;;
+esac
+
+exec "$REAL" "$@"
