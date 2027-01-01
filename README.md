@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <strong>Version 1.3.6+</strong> · Fedora recommended · MATE and Xfce · PolyForm Noncommercial License 1.0.0
+  <strong>Version 1.3.6+</strong> · Fedora recommended · MATE, Xfce, Cinnamon, Lxqt · PolyForm Noncommercial License 1.0.0
 </p>
 
 
@@ -60,30 +60,31 @@ relative mouse capture for every game, so some games may still have inconsistent
 - Keep session connections local through Unix sockets; ReRDP does not change your login manager or normal GNOME session.
 - Hide sessions.
 - Discord webhook for hourly cpu/ram usage.
-- 
+- much more!
 
 ## Supported Linux distributions
 
-The installer includes dependency maps for Fedora, Arch Linux, and Debian-based distributions, including Debian and
-Ubuntu. Fedora is recommended: ReRDP was developed and tested primarily on Fedora (Fedora 45). The application needs
-GTK 4 and libadwaita 1.5 or newer, so availability depends on the distribution release and enabled repositories.
+ReRDP Now supports: Fedora, Debian, Arch, Void, Gentoo, Solus. We offer ready to use .deb and .rpm files, additionally those are on repos too!
+For other distro's we have the main installer.
 
 ## Requirements
 
-- A supported Fedora, Arch Linux, Debian, or Ubuntu installation with systemd or a compatible Linux service setup.
+- A supported Fedora, Arch Linux, Debian, Ubuntu, Void, Gentoo or Solus and installation with systemd or a compatible Linux service setup. (Runit supported)
 - GTK 4 and libadwaita 1.5 or newer for the graphical app.
 - TigerVNC's `Xvnc` server and a VNC viewer.
 - At least one supported session desktop: MATE or Xfce.
 - D-Bus, X authentication utilities, and the account/service tools listed by the installer.
 
 ReRDP checks for required components before installation, lists missing dependencies, and asks before installing system
-packages. It uses DNF on Fedora, pacman on Arch, and APT on Debian-based systems. It does not install or replace a display
+packages. It uses DNF on Fedora, pacman on Arch, and APT on Debian-based systems. (and rest package menagers) It does not install or replace a display
 manager.
 
 ## Download and install
 
-1. Download the **ReRDP Beta 1 0.4** release archive from the GitHub Releases page.
-2. Extract it and open a terminal in the extracted `ReRdp-0.4.0` folder.
+Arch, Void, Gentoo, Solus (Also Fedora and Ubunty - better use .deb and .rpm for them)
+
+1. Download newest release archive from the GitHub Releases page.
+2. Extract it and open a terminal in the extracted `ReRdp-x` folder.
 3. Run the installer:
 
    ```bash
@@ -100,6 +101,20 @@ rerdp
 
 To remove the application but keep your sessions and accounts, run `./install.sh --uninstall` from the release folder.
 Delete each managed session from ReRDP first if you also want to remove its Linux account and home directory.
+
+Fedora and Ubuntu family
+
+Download .deb or .rpm file.
+
+Fedora:
+`sudo dnf install Rerdp{...}`
+
+Debian:
+`sudo apt install Rerdp{...}`
+
+To update the ReRDP using this method, use `Sudo dnf update` or `sudo apt upgrade`
+Or you can download never .deb / .rpm and install it again - will work too!
+
 
 ## Using ReRDP
 
@@ -150,7 +165,7 @@ Thank you to the authors and communities behind:
 Cordial and Revolution Macro are separate projects and are not bundled or redistributed by ReRDP, however ReRDP is partnered with Revolution Macro.
 
 ## Known isues
-Low FPS on older nvidia gpus - Fix doesn't exist likely
+none <3
 
 
 ## Development and tests
